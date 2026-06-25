@@ -1,10 +1,12 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 using HarmonyLib;
+using HermitsModDoctor.Core;
 using HermitsModDoctor.Models;
 
 namespace HermitsModDoctor.Diagnostics;
 
-internal static class HarmonyScanner
+internal static partial class HarmonyScanner
 {
     internal static List<HarmonyFinding> Scan(List<DiagnosticIssue> issues, List<string> warnings)
     {
@@ -41,36 +43,39 @@ internal static class HarmonyScanner
                                                         entries.Any(static x => x.Kind == "Prefix" && x.CanSkipOriginal);
 
                 DiagnosticSeverity severity;
-                string summary;
+                string riskKind;
                 if (transpilerOwners >= 2)
                 {
-                    severity = DiagnosticSeverity.Error;
-                    summary = "Multiple mod owners transpile the same method. IL edits may be order-dependent or incompatible.";
+                    severity = DiagnosticSeverity.Warning;
+                    riskKind = "multiple_transpilers";
                 }
                 else if (skippingPrefixOwners >= 2)
                 {
-                    severity = DiagnosticSeverity.Error;
-                    summary = "Multiple prefixes can skip the original method. The winning behavior depends on patch order.";
+                    severity = DiagnosticSeverity.Warning;
+                    riskKind = "multiple_skipping_prefixes";
                 }
                 else if (mixedTranspilerAndSkippingPrefix)
                 {
                     severity = DiagnosticSeverity.Warning;
-                    summary = "A transpiler shares this target with a prefix that can skip the original method.";
+                    riskKind = "transpiler_and_skip";
                 }
                 else if (finalizerOwners >= 2)
                 {
                     severity = DiagnosticSeverity.Warning;
-                    summary = "Multiple finalizers handle exceptions on the same target.";
+                    riskKind = "multiple_finalizers";
                 }
                 else
                 {
                     severity = DiagnosticSeverity.Info;
-                    summary = "Multiple owners patch this method, but no high-risk combination was detected.";
+                    riskKind = "shared_low";
                 }
 
+                string summary = Loc.T($"harmony.risk.{riskKind}.summary", "Multiple mods patch this game method.");
                 HarmonyFinding finding = new()
                 {
                     TargetMethod = FormatMethod(method),
+                    FriendlyTarget = FormatFriendlyMethod(method),
+                    RiskKind = riskKind,
                     Severity = severity,
                     Summary = summary,
                     Owners = owners,
@@ -80,14 +85,17 @@ internal static class HarmonyScanner
 
                 if (severity >= DiagnosticSeverity.Warning)
                 {
+                    string code = severity == DiagnosticSeverity.Error
+                        ? "HARMONY_HIGH_RISK_COLLISION"
+                        : "HARMONY_SHARED_TARGET_WARNING";
                     issues.Add(DiagnosticIssue.Create(
-                        severity == DiagnosticSeverity.Error ? "HARMONY_HIGH_RISK_COLLISION" : "HARMONY_SHARED_TARGET_WARNING",
+                        code,
                         severity,
-                        "Potential Harmony patch conflict",
-                        $"{finding.TargetMethod}: {summary}",
+                        Loc.T($"issue.{code}.title", "Potential Harmony patch conflict"),
+                        $"{finding.FriendlyTarget}: {summary}",
                         modIds: owners,
                         evidence: entries.Select(static x => $"{x.Kind} owner={x.Owner} priority={x.Priority} method={x.PatchMethod}"),
-                        suggestedAction: "Update the involved mods first. If the problem persists, disable one at a time and reproduce the issue."));
+                        suggestedAction: Loc.T($"issue.{code}.action", "Update the involved mods and test them separately.")));
                 }
             }
         }
@@ -98,7 +106,7 @@ internal static class HarmonyScanner
 
         return findings
             .OrderByDescending(static x => x.Severity)
-            .ThenBy(static x => x.TargetMethod, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(static x => x.FriendlyTarget, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
@@ -122,7 +130,40 @@ internal static class HarmonyScanner
 
     private static string FormatMethod(MethodBase method)
     {
-        string parameters = string.Join(", ", method.GetParameters().Select(static p => p.ParameterType.Name));
+        string parameters = string.Join(", ", method.GetParameters().Select(static p => FriendlyTypeName(p.ParameterType)));
         return $"{method.DeclaringType?.FullName ?? "<unknown>"}.{method.Name}({parameters})";
     }
+
+    private static string FormatFriendlyMethod(MethodBase method)
+    {
+        string typeName = method.DeclaringType?.Name ?? "Unknown type";
+        if (typeName.Length > 1 && typeName[0] == 'N' && char.IsUpper(typeName[1]))
+            typeName = typeName[1..];
+        return $"{Humanize(typeName)} → {Humanize(method.Name)}";
+    }
+
+    private static string FriendlyTypeName(Type type)
+    {
+        if (type.IsGenericType)
+        {
+            string name = type.Name.Split('`')[0];
+            return $"{name}<{string.Join(", ", type.GetGenericArguments().Select(FriendlyTypeName))}>";
+        }
+        if (type.IsArray)
+            return $"{FriendlyTypeName(type.GetElementType()!)}[]";
+        return type.Name;
+    }
+
+    private static string Humanize(string value)
+    {
+        string spaced = PascalBoundaryRegex().Replace(value.Replace('_', ' '), "$1 $2");
+        spaced = AcronymBoundaryRegex().Replace(spaced, "$1 $2");
+        return spaced.Trim();
+    }
+
+    [GeneratedRegex("([a-z0-9])([A-Z])")]
+    private static partial Regex PascalBoundaryRegex();
+
+    [GeneratedRegex("([A-Z]+)([A-Z][a-z])")]
+    private static partial Regex AcronymBoundaryRegex();
 }
