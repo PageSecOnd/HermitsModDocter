@@ -516,8 +516,8 @@ internal static class ManifestScanner
                 {
                     issues.Add(DiagnosticIssue.Create(
                         "DEPENDENCY_NOT_INSTALLED",
-                        mod.IsLoaded ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
-                        "Required dependency is not installed",
+                        mod.IsLoaded ? DiagnosticSeverity.Critical : DiagnosticSeverity.Error,
+                        Loc.T("issue.DEPENDENCY_NOT_INSTALLED.title", "Required dependency is not installed"),
                         $"{mod.DisplayName} requires {dependency.Id}.",
                         modIds: [mod.Id, dependency.Id],
                         suggestedAction: $"Install {dependency.Id}, or disable {mod.Id}."));
@@ -528,8 +528,8 @@ internal static class ManifestScanner
                 {
                     issues.Add(DiagnosticIssue.Create(
                         "DEPENDENCY_NOT_LOADED",
-                        DiagnosticSeverity.Error,
-                        "Dependency is installed but not loaded",
+                        DiagnosticSeverity.Critical,
+                        Loc.T("issue.DEPENDENCY_NOT_LOADED.title", "Dependency is installed but not loaded"),
                         $"{mod.DisplayName} requires {dependency.Id}, but the dependency is not in the loaded mod set.",
                         modIds: [mod.Id, dependency.Id],
                         evidence: candidates.Select(static x => x.ManifestPath),
@@ -568,8 +568,8 @@ internal static class ManifestScanner
         {
             issues.Add(DiagnosticIssue.Create(
                 "DEPENDENCY_VERSION_MISMATCH",
-                owner.IsLoaded ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
-                "Dependency version does not satisfy requirement",
+                owner.IsLoaded ? DiagnosticSeverity.Critical : DiagnosticSeverity.Error,
+                Loc.T("issue.DEPENDENCY_VERSION_MISMATCH.title", "Dependency version does not satisfy requirement"),
                 $"{owner.DisplayName} requires {requirement.Id} {expected}, but {dependency.Version} was found.",
                 modIds: [owner.Id, requirement.Id],
                 suggestedAction: "Install a compatible dependency version and restart the game."));
