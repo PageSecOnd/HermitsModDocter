@@ -9,13 +9,28 @@ namespace HermitsModDoctor.UI;
 
 public sealed partial class DoctorWindow : Window
 {
+    private readonly Label _titleLabel = new();
     private readonly Label _status = new();
+    private readonly TabContainer _tabs = new();
     private readonly RichTextLabel _overview = NewRichText();
     private readonly RichTextLabel _issues = NewRichText();
     private readonly RichTextLabel _mods = NewRichText();
-    private readonly RichTextLabel _harmony = NewRichText();
     private readonly RichTextLabel _logs = NewRichText();
-    private readonly RichTextLabel _tools = NewRichText();
+
+    private readonly Label _harmonySummary = new();
+    private readonly CheckButton _showInformationalHarmony = new();
+    private readonly CheckButton _showTechnicalHarmony = new();
+    private readonly Tree _harmonyTree = new();
+    private readonly RichTextLabel _harmonyDetails = NewRichText();
+    private readonly Dictionary<TreeItem, HarmonyFinding> _harmonyItems = new();
+    private HarmonyFinding? _selectedHarmonyFinding;
+
+    private readonly Label _toolsExplanation = new();
+    private readonly Label _toolsPaths = new();
+    private readonly Label _settingsExplanation = new();
+    private readonly Label _languageLabel = new();
+    private readonly Label _logTailLabel = new();
+
     private readonly CheckButton _autoScan = new();
     private readonly CheckButton _autoOpen = new();
     private readonly CheckButton _includeWorkshop = new();
@@ -23,6 +38,27 @@ public sealed partial class DoctorWindow : Window
     private readonly CheckButton _scanLogs = new();
     private readonly CheckButton _redactPaths = new();
     private readonly SpinBox _logTailKb = new();
+    private readonly OptionButton _language = new();
+
+    private readonly Button _rescanButton = new();
+    private readonly Button _exportButton = new();
+    private readonly Button _copyButton = new();
+    private readonly Button _recoveryButton = new();
+    private readonly Button _openReportsButton = new();
+    private readonly Button _clearMarkersButton = new();
+    private readonly Button _closeButton = new();
+
+    private readonly MarginContainer _overviewTab = new();
+    private readonly MarginContainer _issuesTab = new();
+    private readonly MarginContainer _modsTab = new();
+    private readonly MarginContainer _harmonyTab = new();
+    private readonly MarginContainer _logsTab = new();
+    private readonly MarginContainer _toolsTab = new();
+    private readonly ScrollContainer _settingsTab = new();
+
+    private readonly List<(Button Button, string ButtonKey, Label Description, string DescriptionKey)> _toolActionControls = [];
+    private readonly ConfirmationDialog _confirmation = new();
+    private Action? _pendingConfirmation;
     private bool _suppressSettingEvents;
     private ScanResult? _result;
 
@@ -31,16 +67,20 @@ public sealed partial class DoctorWindow : Window
     internal event Action? CopyRequested;
     internal event Action? OpenReportsRequested;
     internal event Action? GenerateToolsRequested;
+    internal event Action? OpenToolsRequested;
+    internal event Action? RestartNoModsRequested;
+    internal event Action? StartBisectRequested;
     internal event Action? ClearMarkersRequested;
 
     public DoctorWindow()
     {
         Title = "Hermit's Mod Doctor";
-        Size = new Vector2I(1180, 780);
-        MinSize = new Vector2I(860, 560);
+        Size = new Vector2I(1260, 820);
+        MinSize = new Vector2I(900, 600);
         Visible = false;
         CloseRequested += Hide;
         BuildUi();
+        ApplyLocalization();
         RefreshSettings();
     }
 
@@ -54,32 +94,81 @@ public sealed partial class DoctorWindow : Window
     internal void SetScanning(bool scanning)
     {
         if (scanning)
-        {
-            _status.Text = Loc.T("Scanning mod state, manifests, Harmony patches, and logs…", "正在扫描模组状态、清单、Harmony 补丁与日志……");
-        }
+            _status.Text = Loc.T("status.scanning", "Scanning…");
         else if (_result == null)
-        {
-            _status.Text = Loc.T("Ready", "就绪");
-        }
+            _status.Text = Loc.T("status.ready", "Ready");
     }
 
     internal void SetResult(ScanResult result)
     {
         _result = result;
-        _status.Text = Loc.T(
-            $"Finished in {result.Duration.TotalMilliseconds:F0} ms — {result.CriticalCount} critical, {result.ErrorCount} errors, {result.WarningCount} warnings",
-            $"扫描完成，用时 {result.Duration.TotalMilliseconds:F0} ms——{result.CriticalCount} 个严重问题、{result.ErrorCount} 个错误、{result.WarningCount} 个警告");
+        _status.Text = Loc.F("status.finished", "Finished in {0:F0} ms — {1} critical, {2} errors, {3} warnings",
+            result.Duration.TotalMilliseconds, result.CriticalCount, result.ErrorCount, result.WarningCount);
         _overview.Text = BuildOverview(result);
         _issues.Text = BuildIssues(result);
         _mods.Text = BuildMods(result);
-        _harmony.Text = BuildHarmony(result);
         _logs.Text = BuildLogs(result);
-        _tools.Text = BuildTools(result);
+        PopulateHarmony(result);
+        UpdateToolsPaths(result);
+    }
+
+    internal void ShowActionResult(string message, bool failed = false)
+    {
+        _status.Text = failed
+            ? Loc.F("status.action_failed", "Action failed: {0}", message)
+            : Loc.F("status.action_success", "Done: {0}", message);
     }
 
     internal string GetCopyText() => _result == null
-        ? Loc.T("No scan has completed.", "尚未完成扫描。")
+        ? Loc.T("action.no_result", "Run a scan first.")
         : ReportExporter.BuildPlainSummary(_result, DoctorSettings.Current.RedactPathsInReports);
+
+    internal void ApplyLocalization()
+    {
+        Title = Loc.T("app.title", "Hermit's Mod Doctor");
+        _titleLabel.Text = $"🩺 {Title}";
+        _rescanButton.Text = Loc.T("button.rescan", "Rescan");
+        _exportButton.Text = Loc.T("button.export", "Export report");
+        _copyButton.Text = Loc.T("button.copy", "Copy summary");
+        _recoveryButton.Text = Loc.T("button.recovery", "Recovery tools");
+        _openReportsButton.Text = Loc.T("button.open_reports", "Open report folder");
+        _clearMarkersButton.Text = Loc.T("button.clear_markers", "Clear old crash markers");
+        _closeButton.Text = Loc.T("button.close", "Close");
+
+        _overviewTab.Name = Loc.T("tab.overview", "Overview");
+        _issuesTab.Name = Loc.T("tab.issues", "Issues");
+        _modsTab.Name = Loc.T("tab.mods", "Mods");
+        _harmonyTab.Name = Loc.T("tab.harmony", "Harmony");
+        _logsTab.Name = Loc.T("tab.logs", "Logs");
+        _toolsTab.Name = Loc.T("tab.tools", "Tools");
+        _settingsTab.Name = Loc.T("tab.settings", "Settings");
+
+        _settingsExplanation.Text = Loc.T("settings.explanation", "These settings are stored locally.");
+        _languageLabel.Text = Loc.T("settings.language", "Interface and report language");
+        _autoScan.Text = Loc.T("settings.auto_scan", "Scan automatically after startup");
+        _autoOpen.Text = Loc.T("settings.auto_open", "Open automatically when serious problems are found");
+        _includeWorkshop.Text = Loc.T("settings.workshop", "Scan Steam Workshop manifests");
+        _scanHarmony.Text = Loc.T("settings.harmony", "Scan Harmony shared patch targets");
+        _scanLogs.Text = Loc.T("settings.logs", "Analyze recent logs and live errors");
+        _redactPaths.Text = Loc.T("settings.redact", "Redact personal paths in reports");
+        _logTailLabel.Text = Loc.T("settings.log_tail", "Maximum recent log data (KiB):");
+
+        _showInformationalHarmony.Text = Loc.T("harmony.show_info", "Show low-risk shared targets");
+        _showTechnicalHarmony.Text = Loc.T("harmony.show_technical", "Show raw method and patch names");
+        ConfigureHarmonyColumns();
+        _toolsExplanation.Text = Loc.T("tools.explanation", "These buttons perform the action directly.");
+        foreach ((Button button, string buttonKey, Label description, string descriptionKey) in _toolActionControls)
+        {
+            button.Text = Loc.T(buttonKey, buttonKey);
+            description.Text = Loc.T(descriptionKey, descriptionKey);
+        }
+        PopulateLanguageOptions();
+
+        if (_result != null)
+            SetResult(_result);
+        else
+            _status.Text = Loc.T("status.no_scan", "No scan has completed yet.");
+    }
 
     internal void RefreshSettings()
     {
@@ -92,107 +181,198 @@ public sealed partial class DoctorWindow : Window
         _scanLogs.ButtonPressed = settings.ScanLogs;
         _redactPaths.ButtonPressed = settings.RedactPathsInReports;
         _logTailKb.Value = settings.LogTailKilobytes;
+        SelectLanguage(settings.Language);
         _suppressSettingEvents = false;
     }
 
     private void BuildUi()
     {
-        MarginContainer margin = new();
-        margin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        margin.AddThemeConstantOverride("margin_left", 16);
-        margin.AddThemeConstantOverride("margin_right", 16);
-        margin.AddThemeConstantOverride("margin_top", 14);
-        margin.AddThemeConstantOverride("margin_bottom", 14);
-        AddChild(margin);
+        MarginContainer outerMargin = new();
+        outerMargin.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        outerMargin.AddThemeConstantOverride("margin_left", 16);
+        outerMargin.AddThemeConstantOverride("margin_right", 16);
+        outerMargin.AddThemeConstantOverride("margin_top", 14);
+        outerMargin.AddThemeConstantOverride("margin_bottom", 14);
+        AddChild(outerMargin);
 
         VBoxContainer root = new() { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         root.AddThemeConstantOverride("separation", 10);
-        margin.AddChild(root);
+        outerMargin.AddChild(root);
 
         HBoxContainer header = new();
         header.AddThemeConstantOverride("separation", 8);
         root.AddChild(header);
 
-        Label title = new()
-        {
-            Text = "🩺 Hermit's Mod Doctor",
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
-        };
-        title.AddThemeFontSizeOverride("font_size", 24);
-        header.AddChild(title);
-        header.AddChild(MakeButton(Loc.T("Rescan", "重新扫描"), () => ScanRequested?.Invoke()));
-        header.AddChild(MakeButton(Loc.T("Export report", "导出报告"), () => ExportRequested?.Invoke()));
-        header.AddChild(MakeButton(Loc.T("Copy summary", "复制摘要"), () => CopyRequested?.Invoke()));
-        header.AddChild(MakeButton(Loc.T("Recovery tools", "恢复工具"), () => GenerateToolsRequested?.Invoke()));
+        _titleLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _titleLabel.AddThemeFontSizeOverride("font_size", 24);
+        header.AddChild(_titleLabel);
+        ConfigureButton(_rescanButton, () => ScanRequested?.Invoke());
+        ConfigureButton(_exportButton, () => ExportRequested?.Invoke());
+        ConfigureButton(_copyButton, () => CopyRequested?.Invoke());
+        ConfigureButton(_recoveryButton, () => GenerateToolsRequested?.Invoke());
+        header.AddChild(_rescanButton);
+        header.AddChild(_exportButton);
+        header.AddChild(_copyButton);
+        header.AddChild(_recoveryButton);
 
-        _status.Text = Loc.T("No scan has completed yet.", "尚未完成扫描。按 F8 可随时打开此窗口。");
         _status.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         root.AddChild(_status);
 
-        TabContainer tabs = new()
-        {
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            SizeFlagsVertical = Control.SizeFlags.ExpandFill
-        };
-        root.AddChild(tabs);
+        _tabs.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _tabs.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
+        root.AddChild(_tabs);
 
-        AddRichTab(tabs, Loc.T("Overview", "概览"), _overview);
-        AddRichTab(tabs, Loc.T("Issues", "问题"), _issues);
-        AddRichTab(tabs, Loc.T("Mods", "模组"), _mods);
-        AddRichTab(tabs, "Harmony", _harmony);
-        AddRichTab(tabs, Loc.T("Logs", "日志"), _logs);
-        AddRichTab(tabs, Loc.T("Tools", "工具"), _tools);
-        AddSettingsTab(tabs);
+        SetupRichTab(_overviewTab, _overview);
+        SetupRichTab(_issuesTab, _issues);
+        SetupRichTab(_modsTab, _mods);
+        SetupHarmonyTab();
+        SetupRichTab(_logsTab, _logs);
+        SetupToolsTab();
+        SetupSettingsTab();
+        _tabs.AddChild(_overviewTab);
+        _tabs.AddChild(_issuesTab);
+        _tabs.AddChild(_modsTab);
+        _tabs.AddChild(_harmonyTab);
+        _tabs.AddChild(_logsTab);
+        _tabs.AddChild(_toolsTab);
+        _tabs.AddChild(_settingsTab);
 
         HBoxContainer footer = new();
         footer.AddThemeConstantOverride("separation", 8);
         root.AddChild(footer);
-        footer.AddChild(MakeButton(Loc.T("Open report folder", "打开报告目录"), () => OpenReportsRequested?.Invoke()));
-        footer.AddChild(MakeButton(Loc.T("Clear old crash markers", "清除旧崩溃标记"), () => ClearMarkersRequested?.Invoke()));
-        Control spacer = new() { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        footer.AddChild(spacer);
-        footer.AddChild(MakeButton(Loc.T("Close", "关闭"), Hide));
+        ConfigureButton(_openReportsButton, () => OpenReportsRequested?.Invoke());
+        ConfigureButton(_clearMarkersButton, () => Confirm(
+            Loc.T("confirm.clear.title", "Clear old crash markers?"),
+            Loc.T("confirm.clear.body", "This removes only Mod Doctor marker files."),
+            () => ClearMarkersRequested?.Invoke()));
+        ConfigureButton(_closeButton, Hide);
+        footer.AddChild(_openReportsButton);
+        footer.AddChild(_clearMarkersButton);
+        footer.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        footer.AddChild(_closeButton);
+
+        _confirmation.Confirmed += () =>
+        {
+            Action? action = _pendingConfirmation;
+            _pendingConfirmation = null;
+            action?.Invoke();
+        };
+        AddChild(_confirmation);
     }
 
-    private void AddSettingsTab(TabContainer tabs)
+    private static void SetupRichTab(MarginContainer tab, RichTextLabel label)
     {
-        ScrollContainer scroll = new() { Name = Loc.T("Settings", "设置") };
-        scroll.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
-        tabs.AddChild(scroll);
+        ApplyTabMargins(tab);
+        tab.AddChild(label);
+    }
 
+    private void SetupHarmonyTab()
+    {
+        ApplyTabMargins(_harmonyTab);
+        VBoxContainer box = new() { SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+        box.AddThemeConstantOverride("separation", 8);
+        _harmonyTab.AddChild(box);
+
+        _harmonySummary.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        box.AddChild(_harmonySummary);
+
+        HBoxContainer options = new();
+        options.AddThemeConstantOverride("separation", 16);
+        _showInformationalHarmony.Toggled += _ => _result?.Let(PopulateHarmony);
+        _showTechnicalHarmony.Toggled += _ => RenderHarmonyDetails(_selectedHarmonyFinding);
+        options.AddChild(_showInformationalHarmony);
+        options.AddChild(_showTechnicalHarmony);
+        box.AddChild(options);
+
+        VSplitContainer split = new()
+        {
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            SplitOffset = 390
+        };
+        box.AddChild(split);
+
+        _harmonyTree.Columns = 4;
+        _harmonyTree.HideRoot = true;
+        _harmonyTree.ColumnTitlesVisible = true;
+        _harmonyTree.SizeFlagsVertical = Control.SizeFlags.ExpandFill;
+        _harmonyTree.ItemSelected += OnHarmonyItemSelected;
+        split.AddChild(_harmonyTree);
+
+        _harmonyDetails.CustomMinimumSize = new Vector2(0, 210);
+        split.AddChild(_harmonyDetails);
+    }
+
+    private void SetupToolsTab()
+    {
+        ApplyTabMargins(_toolsTab);
+        ScrollContainer scroll = new()
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+            VerticalScrollMode = ScrollContainer.ScrollMode.Auto
+        };
+        scroll.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        _toolsTab.AddChild(scroll);
+
+        VBoxContainer box = new()
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        box.AddThemeConstantOverride("separation", 14);
+        scroll.AddChild(box);
+
+        _toolsExplanation.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        box.AddChild(_toolsExplanation);
+
+        AddActionRow(box, "button.export", "tools.export_desc", () => ExportRequested?.Invoke());
+        AddActionRow(box, "button.generate_tools", "tools.generate_desc", () => GenerateToolsRequested?.Invoke());
+        AddActionRow(box, "button.restart_nomods", "tools.nomods_desc", () => Confirm(
+            Loc.T("confirm.nomods.title", "Restart without mods?"),
+            Loc.T("confirm.nomods.body", "The current game will close and restart without mods."),
+            () => RestartNoModsRequested?.Invoke()));
+        AddActionRow(box, "button.start_bisect", "tools.bisect_desc", () => Confirm(
+            Loc.T("confirm.bisect.title", "Start mod bisection?"),
+            Loc.T("confirm.bisect.body", "The current game will close and local mod folders may be moved."),
+            () => StartBisectRequested?.Invoke()));
+        AddActionRow(box, "button.open_tools", "tools.workshop_warning", () => OpenToolsRequested?.Invoke());
+        AddActionRow(box, "button.clear_markers", "tools.clear_desc", () => Confirm(
+            Loc.T("confirm.clear.title", "Clear old crash markers?"),
+            Loc.T("confirm.clear.body", "This removes only Mod Doctor marker files."),
+            () => ClearMarkersRequested?.Invoke()));
+
+        _toolsPaths.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        box.AddChild(_toolsPaths);
+    }
+
+    private void SetupSettingsTab()
+    {
+        _settingsTab.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         MarginContainer margin = new();
-        margin.AddThemeConstantOverride("margin_left", 16);
-        margin.AddThemeConstantOverride("margin_right", 16);
-        margin.AddThemeConstantOverride("margin_top", 16);
-        margin.AddThemeConstantOverride("margin_bottom", 16);
-        scroll.AddChild(margin);
+        ApplyTabMargins(margin);
+        _settingsTab.AddChild(margin);
 
         VBoxContainer box = new();
         box.AddThemeConstantOverride("separation", 12);
         margin.AddChild(box);
 
-        Label explanation = new()
-        {
-            Text = Loc.T(
-                "These settings are stored locally. ModConfig is optional and mirrors the same values when installed.",
-                "这些设置保存在本地。安装 ModConfig 后，它只会作为同一组设置的可选入口。"),
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
-        };
-        box.AddChild(explanation);
+        _settingsExplanation.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        box.AddChild(_settingsExplanation);
 
-        ConfigureCheck(_autoScan, Loc.T("Scan automatically after startup", "启动后自动扫描"),
-            value => UpdateSetting(s => s.AutoScanOnStartup = value, "autoScanOnStartup", value));
-        ConfigureCheck(_autoOpen, Loc.T("Open the window automatically when errors are found", "发现错误时自动打开窗口"),
-            value => UpdateSetting(s => s.AutoOpenOnErrors = value, "autoOpenOnErrors", value));
-        ConfigureCheck(_includeWorkshop, Loc.T("Scan Steam Workshop manifests", "扫描 Steam 创意工坊清单"),
-            value => UpdateSetting(s => s.IncludeWorkshop = value, "includeWorkshop", value));
-        ConfigureCheck(_scanHarmony, Loc.T("Scan Harmony shared patch targets", "扫描 Harmony 共享补丁目标"),
-            value => UpdateSetting(s => s.ScanHarmony = value, "scanHarmony", value));
-        ConfigureCheck(_scanLogs, Loc.T("Analyze recent logs and live errors", "分析近期日志和本次运行错误"),
-            value => UpdateSetting(s => s.ScanLogs = value, "scanLogs", value));
-        ConfigureCheck(_redactPaths, Loc.T("Redact personal paths in exported reports", "导出报告时隐藏个人路径"),
-            value => UpdateSetting(s => s.RedactPathsInReports = value, "redactPaths", value));
+        HBoxContainer languageRow = new();
+        _languageLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        languageRow.AddChild(_languageLabel);
+        _language.CustomMinimumSize = new Vector2(260, 0);
+        _language.ItemSelected += OnLanguageSelected;
+        languageRow.AddChild(_language);
+        box.AddChild(languageRow);
 
+        ConfigureCheck(_autoScan, value => UpdateSetting(s => s.AutoScanOnStartup = value, "autoScanOnStartup", value));
+        ConfigureCheck(_autoOpen, value => UpdateSetting(s => s.AutoOpenOnErrors = value, "autoOpenOnErrors", value));
+        ConfigureCheck(_includeWorkshop, value => UpdateSetting(s => s.IncludeWorkshop = value, "includeWorkshop", value));
+        ConfigureCheck(_scanHarmony, value => UpdateSetting(s => s.ScanHarmony = value, "scanHarmony", value));
+        ConfigureCheck(_scanLogs, value => UpdateSetting(s => s.ScanLogs = value, "scanLogs", value));
+        ConfigureCheck(_redactPaths, value => UpdateSetting(s => s.RedactPathsInReports = value, "redactPaths", value));
         box.AddChild(_autoScan);
         box.AddChild(_autoOpen);
         box.AddChild(_includeWorkshop);
@@ -201,11 +381,8 @@ public sealed partial class DoctorWindow : Window
         box.AddChild(_redactPaths);
 
         HBoxContainer logTailRow = new();
-        logTailRow.AddChild(new Label
-        {
-            Text = Loc.T("Maximum recent log data (KiB):", "最多读取近期日志（KiB）："),
-            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
-        });
+        _logTailLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        logTailRow.AddChild(_logTailLabel);
         _logTailKb.MinValue = 128;
         _logTailKb.MaxValue = 16384;
         _logTailKb.Step = 128;
@@ -222,38 +399,198 @@ public sealed partial class DoctorWindow : Window
         box.AddChild(logTailRow);
     }
 
-    private static void AddRichTab(TabContainer tabs, string name, RichTextLabel label)
+    private void AddActionRow(VBoxContainer parent, string buttonKey, string descriptionKey, Action action)
     {
-        MarginContainer margin = new() { Name = name };
+        HBoxContainer row = new()
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill
+        };
+        row.AddThemeConstantOverride("separation", 14);
+        Button button = new()
+        {
+            Text = Loc.T(buttonKey, buttonKey),
+            CustomMinimumSize = new Vector2(230, 40),
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter
+        };
+        button.Pressed += action;
+        row.AddChild(button);
+        Label description = new()
+        {
+            Text = Loc.T(descriptionKey, descriptionKey),
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ShrinkCenter,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        row.AddChild(description);
+        _toolActionControls.Add((button, buttonKey, description, descriptionKey));
+        parent.AddChild(row);
+    }
+
+    private static void ApplyTabMargins(MarginContainer margin)
+    {
         margin.AddThemeConstantOverride("margin_left", 12);
         margin.AddThemeConstantOverride("margin_right", 12);
         margin.AddThemeConstantOverride("margin_top", 12);
         margin.AddThemeConstantOverride("margin_bottom", 12);
-        margin.AddChild(label);
-        tabs.AddChild(margin);
     }
 
-    private static RichTextLabel NewRichText() => new()
+    private void ConfigureHarmonyColumns()
     {
-        BbcodeEnabled = true,
-        SelectionEnabled = true,
-        ScrollActive = true,
-        FitContent = false,
-        SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-        SizeFlagsVertical = Control.SizeFlags.ExpandFill
-    };
-
-    private static Button MakeButton(string text, Action action)
-    {
-        Button button = new() { Text = text };
-        button.Pressed += action;
-        return button;
+        _harmonyTree.SetColumnTitle(0, Loc.T("harmony.column.risk", "Risk"));
+        _harmonyTree.SetColumnTitle(1, Loc.T("harmony.column.target", "Game behavior being modified"));
+        _harmonyTree.SetColumnTitle(2, Loc.T("harmony.column.mods", "Mods"));
+        _harmonyTree.SetColumnTitle(3, Loc.T("harmony.column.reason", "Why it was flagged"));
+        _harmonyTree.SetColumnCustomMinimumWidth(0, 110);
+        _harmonyTree.SetColumnCustomMinimumWidth(1, 320);
+        _harmonyTree.SetColumnCustomMinimumWidth(2, 250);
+        _harmonyTree.SetColumnExpand(3, true);
     }
 
-    private static void ConfigureCheck(CheckButton button, string text, Action<bool> changed)
+    private void PopulateHarmony(ScanResult result)
     {
-        button.Text = text;
-        button.Toggled += toggled => changed(toggled);
+        _harmonyItems.Clear();
+        _harmonyTree.Clear();
+        _selectedHarmonyFinding = null;
+
+        int highRisk = result.HarmonyFindings.Count(static x => x.Severity >= DiagnosticSeverity.Error);
+        int caution = result.HarmonyFindings.Count(static x => x.Severity == DiagnosticSeverity.Warning);
+        int info = result.HarmonyFindings.Count(static x => x.Severity == DiagnosticSeverity.Info);
+        _harmonySummary.Text = Loc.F("harmony.summary", "{0} high-risk, {1} caution, {2} informational shared targets.", highRisk, caution, info);
+        if (!_showInformationalHarmony.ButtonPressed && info > 0)
+            _harmonySummary.Text += " " + Loc.F("harmony.informational_hidden", "{0} low-risk targets are hidden.", info);
+
+        TreeItem root = _harmonyTree.CreateItem();
+        IEnumerable<HarmonyFinding> visible = result.HarmonyFindings
+            .Where(finding => _showInformationalHarmony.ButtonPressed || finding.Severity >= DiagnosticSeverity.Warning);
+        foreach (HarmonyFinding finding in visible)
+        {
+            TreeItem item = _harmonyTree.CreateItem(root);
+            item.SetText(0, SeverityText(finding.Severity));
+            item.SetText(1, finding.FriendlyTarget);
+            item.SetText(2, string.Join(", ", finding.Owners));
+            item.SetText(3, Loc.T($"harmony.risk.{finding.RiskKind}.summary", finding.Summary));
+            _harmonyItems[item] = finding;
+        }
+
+        if (_harmonyItems.Count == 0)
+        {
+            _harmonyDetails.Text = result.HarmonyFindings.Count == 0
+                ? Loc.T("harmony.none", "No shared Harmony targets were found.")
+                : Loc.T("harmony.no_risk", "No dangerous Harmony combination was detected.");
+        }
+        else
+        {
+            _harmonyDetails.Text = Loc.T("harmony.select", "Select a row to see an explanation.");
+        }
+    }
+
+    private void OnHarmonyItemSelected()
+    {
+        TreeItem? selected = _harmonyTree.GetSelected();
+        if (selected != null && _harmonyItems.TryGetValue(selected, out HarmonyFinding? finding))
+        {
+            _selectedHarmonyFinding = finding;
+            RenderHarmonyDetails(finding);
+        }
+    }
+
+    private void RenderHarmonyDetails(HarmonyFinding? finding)
+    {
+        if (finding == null)
+        {
+            _harmonyDetails.Text = Loc.T("harmony.select", "Select a row to see an explanation.");
+            return;
+        }
+
+        StringBuilder text = new();
+        text.AppendLine($"[font_size=21]{SeverityTag(finding.Severity)} [b]{Bb(finding.FriendlyTarget)}[/b][/font_size]");
+        text.AppendLine();
+        text.AppendLine($"[b]{Loc.T("harmony.affected_mods", "Mods involved")}:[/b] {Bb(string.Join(", ", finding.Owners))}");
+        text.AppendLine();
+        text.AppendLine($"[b]{Loc.T("harmony.meaning", "What this means")}[/b]");
+        text.AppendLine(Bb(Loc.T($"harmony.risk.{finding.RiskKind}.meaning", finding.Summary)));
+        text.AppendLine();
+        text.AppendLine($"[b]{Loc.T("harmony.impact", "Possible impact")}[/b]");
+        text.AppendLine(Bb(Loc.T($"harmony.risk.{finding.RiskKind}.impact", string.Empty)));
+        text.AppendLine();
+        text.AppendLine($"[b]{Loc.T("harmony.recommendation", "What to do")}[/b]");
+        text.AppendLine(Bb(Loc.T($"harmony.risk.{finding.RiskKind}.action", string.Empty)));
+        text.AppendLine();
+        text.AppendLine($"[b]{Loc.T("harmony.patch_summary", "Patch summary")}[/b]");
+        foreach (IGrouping<string, HarmonyPatchEntry> owner in finding.Patches.GroupBy(static p => p.Owner, StringComparer.OrdinalIgnoreCase))
+        {
+            string summary = string.Join(", ", owner.GroupBy(static p => p.Kind)
+                .Select(group => $"{group.Count()}× {Loc.T($"harmony.kind.{group.Key.ToLowerInvariant()}", group.Key)}"));
+            text.AppendLine($"• [b]{Bb(owner.Key)}[/b]: {Bb(summary)}");
+        }
+
+        if (_showTechnicalHarmony.ButtonPressed)
+        {
+            text.AppendLine();
+            text.AppendLine($"[b]{Loc.T("harmony.technical", "Technical details")}[/b]");
+            text.AppendLine($"[code]{Bb(finding.TargetMethod)}[/code]");
+            foreach (HarmonyPatchEntry patch in finding.Patches)
+            {
+                string skip = patch.CanSkipOriginal ? " can-skip-original" : string.Empty;
+                text.AppendLine($"[code]{Bb($"{patch.Kind} [{patch.Owner}] priority={patch.Priority}{skip} -> {patch.PatchMethod}")}[/code]");
+            }
+        }
+
+        _harmonyDetails.Text = text.ToString();
+    }
+
+    private void UpdateToolsPaths(ScanResult result)
+    {
+        _toolsPaths.Text = $"{Loc.T("tools.report_directory", "Report directory")}: {DoctorSettings.ReportsDirectory}\n" +
+                           $"{Loc.T("tools.tools_directory", "Recovery tools directory")}: {DoctorSettings.ToolsDirectory}\n" +
+                           $"{Loc.T("tools.game_root", "Game root")}: {result.GameRoot}";
+    }
+
+    private void PopulateLanguageOptions()
+    {
+        string selectedCode = DoctorSettings.Current.Language;
+        _suppressSettingEvents = true;
+        _language.Clear();
+        foreach ((string code, string name) in Loc.SupportedLanguages)
+        {
+            int index = _language.ItemCount;
+            _language.AddItem(name);
+            _language.SetItemMetadata(index, code);
+        }
+        SelectLanguage(selectedCode);
+        _suppressSettingEvents = false;
+    }
+
+    private void SelectLanguage(string code)
+    {
+        for (int index = 0; index < _language.ItemCount; index++)
+        {
+            if (_language.GetItemMetadata(index).AsString().Equals(code, StringComparison.OrdinalIgnoreCase))
+            {
+                _language.Selected = index;
+                return;
+            }
+        }
+        _language.Selected = 0;
+    }
+
+    private void OnLanguageSelected(long index)
+    {
+        if (_suppressSettingEvents || index < 0 || index >= _language.ItemCount)
+            return;
+        string code = _language.GetItemMetadata((int)index).AsString();
+        DoctorSettings.Update(settings => settings.Language = code);
+    }
+
+    private void Confirm(string title, string body, Action action)
+    {
+        _pendingConfirmation = action;
+        _confirmation.Title = title;
+        _confirmation.DialogText = body;
+        _confirmation.GetOkButton().Text = Loc.T("button.confirm", "Continue");
+        _confirmation.GetCancelButton().Text = Loc.T("button.cancel", "Cancel");
+        _confirmation.PopupCentered(new Vector2I(660, 280));
     }
 
     private void UpdateSetting(Action<DoctorSettingsData> change, string modConfigKey, bool value)
@@ -267,93 +604,90 @@ public sealed partial class DoctorWindow : Window
     private static string BuildOverview(ScanResult result)
     {
         StringBuilder text = new();
-        text.AppendLine($"[font_size=26][b]{Loc.T("Diagnostic summary", "诊断摘要")}[/b][/font_size]");
+        text.AppendLine($"[font_size=26][b]{Loc.T("overview.title", "Diagnostic summary")}[/b][/font_size]");
         text.AppendLine();
-        text.AppendLine($"[b]{Loc.T("Game version", "游戏版本")}:[/b] {Bb(result.GameVersion)}");
-        text.AppendLine($"[b]{Loc.T("Discovered mods", "发现模组")}:[/b] {result.Mods.Count}");
-        text.AppendLine($"[b]{Loc.T("Loaded mods", "已加载模组")}:[/b] {result.Mods.Count(static x => x.IsLoaded)}");
-        text.AppendLine($"[b]{Loc.T("Scan duration", "扫描耗时")}:[/b] {result.Duration.TotalMilliseconds:F0} ms");
+        text.AppendLine($"[b]{Loc.T("overview.game_version", "Game version")}:[/b] {Bb(result.GameVersion)}");
+        text.AppendLine($"[b]{Loc.T("overview.discovered_mods", "Discovered mods")}:[/b] {result.Mods.Count}");
+        text.AppendLine($"[b]{Loc.T("overview.loaded_mods", "Loaded mods")}:[/b] {result.Mods.Count(static x => x.IsLoaded)}");
+        text.AppendLine($"[b]{Loc.T("overview.duration", "Scan duration")}:[/b] {result.Duration.TotalMilliseconds:F0} ms");
         text.AppendLine();
-        text.AppendLine($"[color=#ff5b5b][b]{Loc.T("Critical", "严重")}:[/b] {result.CriticalCount}[/color]    " +
-                        $"[color=#ff9b55][b]{Loc.T("Errors", "错误")}:[/b] {result.ErrorCount}[/color]    " +
-                        $"[color=#ffd65b][b]{Loc.T("Warnings", "警告")}:[/b] {result.WarningCount}[/color]    " +
-                        $"[color=#8fc7ff][b]{Loc.T("Info", "信息")}:[/b] {result.InfoCount}[/color]");
+        text.AppendLine($"[color=#ff5b5b][b]{Loc.T("severity.critical", "CRITICAL")}:[/b] {result.CriticalCount}[/color]    " +
+                        $"[color=#ff9b55][b]{Loc.T("severity.error", "ERROR")}:[/b] {result.ErrorCount}[/color]    " +
+                        $"[color=#ffd65b][b]{Loc.T("severity.warning", "WARNING")}:[/b] {result.WarningCount}[/color]    " +
+                        $"[color=#8fc7ff][b]{Loc.T("severity.info", "INFO")}:[/b] {result.InfoCount}[/color]");
         text.AppendLine();
 
         if (result.Issues.Count == 0)
-        {
-            text.AppendLine($"[color=#7ee787][b]{Loc.T("No issues were detected by the current rules.", "当前规则未发现问题。")}[/b][/color]");
-        }
+            text.AppendLine($"[color=#7ee787][b]{Loc.T("overview.no_issues", "No issues were detected.")}[/b][/color]");
         else
         {
-            text.AppendLine($"[b]{Loc.T("Highest-priority findings", "最高优先级问题")}[/b]");
+            text.AppendLine($"[b]{Loc.T("overview.high_priority", "Highest-priority findings")}[/b]");
             foreach (DiagnosticIssue issue in result.Issues.Take(10))
-                text.AppendLine($"• {SeverityTag(issue.Severity)} [b]{Bb(issue.Title)}[/b] — {Bb(Compact(issue.Detail, 220))}");
+                text.AppendLine($"• {SeverityTag(issue.Severity)} [b]{Bb(IssuePresentation.Title(issue))}[/b] — {Bb(Compact(IssuePresentation.Detail(issue), 220))}");
         }
 
         if (result.LogAnalysis.Suspects.Count > 0)
         {
             text.AppendLine();
-            text.AppendLine($"[b]{Loc.T("Likely log suspects (probabilistic)", "日志疑似来源（概率判断）")}[/b]");
+            text.AppendLine($"[b]{Loc.T("overview.suspects", "Likely log suspects")}[/b]");
             foreach (LogSuspect suspect in result.LogAnalysis.Suspects.Take(5))
-                text.AppendLine($"• [b]{Bb(suspect.ModId)}[/b] — score {suspect.Score}: {Bb(string.Join("; ", suspect.Reasons))}");
+                text.AppendLine($"• [b]{Bb(suspect.ModId)}[/b] — {Loc.F("overview.score", "score {0}", suspect.Score)}: {Bb(string.Join("; ", suspect.Reasons))}");
         }
-
         return text.ToString();
     }
 
     private static string BuildIssues(ScanResult result)
     {
         if (result.Issues.Count == 0)
-            return $"[color=#7ee787]{Loc.T("No issues detected.", "未发现问题。")}[/color]";
+            return $"[color=#7ee787]{Loc.T("issues.none", "No issues detected.")}[/color]";
 
         StringBuilder text = new();
         foreach (DiagnosticIssue issue in result.Issues)
         {
-            text.AppendLine($"[font_size=19]{SeverityTag(issue.Severity)} [b]{Bb(issue.Code)} — {Bb(issue.Title)}[/b][/font_size]");
-            text.AppendLine(Bb(issue.Detail));
+            text.AppendLine($"[font_size=20]{SeverityTag(issue.Severity)} [b]{Bb(IssuePresentation.Title(issue))}[/b][/font_size]");
+            text.AppendLine($"[color=#888888]{Bb(issue.Code)}[/color]");
+            text.AppendLine();
+            AppendSection(text, Loc.T("issues.detected", "What was detected"), IssuePresentation.Detail(issue));
+            AppendSection(text, Loc.T("issues.cause", "Why this happens"), IssuePresentation.Cause(issue));
+            AppendSection(text, Loc.T("issues.impact", "What it can affect"), IssuePresentation.Impact(issue));
             if (issue.ModIds.Count > 0)
-                text.AppendLine($"[b]{Loc.T("Mods", "模组")}:[/b] {Bb(string.Join(", ", issue.ModIds))}");
-            if (!string.IsNullOrWhiteSpace(issue.SuggestedAction))
-                text.AppendLine($"[b]{Loc.T("Suggested action", "建议处理")}:[/b] {Bb(issue.SuggestedAction)}");
-            foreach (string evidence in issue.Evidence.Take(8))
-                text.AppendLine($"  [color=#aaaaaa]• {Bb(Compact(evidence, 900))}[/color]");
+                AppendSection(text, Loc.T("issues.mods", "Affected mods"), string.Join(", ", issue.ModIds));
+            AppendSection(text, Loc.T("issues.fix", "Recommended fix"), IssuePresentation.Action(issue));
+            if (issue.Evidence.Count > 0)
+            {
+                text.AppendLine($"[b]{Loc.T("issues.evidence", "Technical evidence")}[/b]");
+                text.AppendLine($"[color=#999999]{Loc.T("issues.evidence_hidden", "Technical evidence follows.")}[/color]");
+                foreach (string evidence in issue.Evidence.Take(8))
+                    text.AppendLine($"  [color=#aaaaaa]• {Bb(Compact(evidence, 900))}[/color]");
+            }
+            text.AppendLine("[color=#555555]────────────────────────────────────────────────────────[/color]");
             text.AppendLine();
         }
         return text.ToString();
+    }
+
+    private static void AppendSection(StringBuilder text, string heading, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return;
+        text.AppendLine($"[b]{Bb(heading)}[/b]");
+        text.AppendLine(Bb(value));
+        text.AppendLine();
     }
 
     private static string BuildMods(ScanResult result)
     {
         StringBuilder text = new();
-        text.AppendLine($"[b]{Loc.T("Loaded", "加载")} | ID | {Loc.T("Version", "版本")} | {Loc.T("Source", "来源")} | DLL/PCK | {Loc.T("Path", "路径")}[/b]");
+        text.AppendLine($"[b]{Loc.T("mods.header", "Loaded | ID | Version | Source | DLL/PCK | Path")}[/b]");
         text.AppendLine();
         foreach (ModDescriptor mod in result.Mods)
         {
-            string loaded = mod.IsLoaded ? "[color=#7ee787]YES[/color]" : "[color=#999999]no[/color]";
+            string loaded = mod.IsLoaded
+                ? $"[color=#7ee787]{Loc.T("mods.loaded_yes", "YES")}[/color]"
+                : $"[color=#999999]{Loc.T("mods.loaded_no", "no")}[/color]";
             text.AppendLine($"{loaded} | [b]{Bb(mod.Id)}[/b] | {Bb(mod.Version)} | {mod.Source} | {mod.DllFiles.Count}/{mod.PckFiles.Count} | {Bb(mod.ManifestPath)}");
             if (mod.Dependencies.Count > 0)
-                text.AppendLine($"    ↳ {Loc.T("dependencies", "依赖")}: {Bb(string.Join(", ", mod.Dependencies.Select(static x => x.Id)))}");
-        }
-        return text.ToString();
-    }
-
-    private static string BuildHarmony(ScanResult result)
-    {
-        if (result.HarmonyFindings.Count == 0)
-            return Loc.T("No shared Harmony targets were found, or Harmony scanning is disabled.", "没有发现共享的 Harmony 目标，或 Harmony 扫描已关闭。");
-
-        StringBuilder text = new();
-        foreach (HarmonyFinding finding in result.HarmonyFindings)
-        {
-            text.AppendLine($"{SeverityTag(finding.Severity)} [b]{Bb(finding.TargetMethod)}[/b]");
-            text.AppendLine(Bb(finding.Summary));
-            text.AppendLine($"{Loc.T("Owners", "所有者")}: {Bb(string.Join(", ", finding.Owners))}");
-            foreach (HarmonyPatchEntry patch in finding.Patches)
-            {
-                text.AppendLine($"  • {patch.Kind} [{Bb(patch.Owner)}] p={patch.Priority} → {Bb(patch.PatchMethod)}{(patch.CanSkipOriginal ? " [color=#ff9b55](can skip original)[/color]" : string.Empty)}");
-            }
-            text.AppendLine();
+                text.AppendLine($"    ↳ {Loc.T("mods.dependencies", "dependencies")}: {Bb(string.Join(", ", mod.Dependencies.Select(static x => x.Id)))}");
         }
         return text.ToString();
     }
@@ -361,21 +695,19 @@ public sealed partial class DoctorWindow : Window
     private static string BuildLogs(ScanResult result)
     {
         StringBuilder text = new();
-        text.AppendLine($"[b]{Loc.T("Source", "来源")}:[/b] {Bb(result.LogAnalysis.SourcePath)}");
-        text.AppendLine($"[b]{Loc.T("Last write", "最后写入")}:[/b] {result.LogAnalysis.LastWriteTime:O}");
+        text.AppendLine($"[b]{Loc.T("logs.source", "Source")}:[/b] {Bb(result.LogAnalysis.SourcePath)}");
+        text.AppendLine($"[b]{Loc.T("logs.last_write", "Last write")}:[/b] {result.LogAnalysis.LastWriteTime:O}");
         text.AppendLine();
-
         if (result.LogAnalysis.RecognizedProblems.Count > 0)
         {
-            text.AppendLine($"[b]{Loc.T("Recognized problem signatures", "识别到的问题特征")}[/b]");
+            text.AppendLine($"[b]{Loc.T("logs.recognized", "Recognized problem signatures")}[/b]");
             foreach (string problem in result.LogAnalysis.RecognizedProblems)
                 text.AppendLine($"• {Bb(problem)}");
             text.AppendLine();
         }
-
         if (result.LogAnalysis.Suspects.Count > 0)
         {
-            text.AppendLine($"[b]{Loc.T("Probabilistic attribution", "概率归因")}[/b]");
+            text.AppendLine($"[b]{Loc.T("logs.attribution", "Probabilistic attribution")}[/b]");
             foreach (LogSuspect suspect in result.LogAnalysis.Suspects)
             {
                 text.AppendLine($"• [b]{Bb(suspect.ModId)}[/b] — score {suspect.Score}");
@@ -384,7 +716,6 @@ public sealed partial class DoctorWindow : Window
             }
             text.AppendLine();
         }
-
         foreach (string block in result.LogAnalysis.ErrorBlocks.Take(20))
         {
             text.AppendLine("[code]");
@@ -392,36 +723,40 @@ public sealed partial class DoctorWindow : Window
             text.AppendLine("[/code]");
             text.AppendLine();
         }
-
         if (result.LogAnalysis.ErrorBlocks.Count == 0)
-            text.AppendLine(Loc.T("No recognized error blocks were found in the scanned log tail or live logger buffer.", "在扫描的日志尾部和实时日志缓冲中没有发现已识别的错误块。"));
+            text.AppendLine(Loc.T("logs.none", "No recognized error blocks were found."));
         return text.ToString();
     }
 
-    private static string BuildTools(ScanResult result)
+    private static RichTextLabel NewRichText() => new()
     {
-        return $"""
-            [font_size=22][b]{Loc.T("Recovery and support workflow", "恢复与支持流程")}[/b][/font_size]
+        BbcodeEnabled = true,
+        SelectionEnabled = true,
+        ScrollActive = true,
+        FitContent = false,
+        SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+        SizeFlagsVertical = Control.SizeFlags.ExpandFill
+    };
 
-            [b]1.[/b] {Loc.T("Export a Markdown and JSON report before changing files.", "修改文件前先导出 Markdown 与 JSON 报告。")}
-            [b]2.[/b] {Loc.T("Use Start-STS2-NoMods.ps1 to verify whether the failure requires mods.", "使用 Start-STS2-NoMods.ps1 验证问题是否必须在加载模组时才出现。")}
-            [b]3.[/b] {Loc.T("For a reproducible local-mod failure, use ModDoctor.Bisect.ps1.", "对于可稳定复现的本地模组问题，使用 ModDoctor.Bisect.ps1 二分排查。")}
-            [b]4.[/b] {Loc.T("Do not remove content mods from an important in-progress run unless they explicitly support removal.", "除非内容模组明确支持卸载，否则不要在重要的进行中存档里直接移除它。")}
+    private static void ConfigureButton(Button button, Action action) => button.Pressed += action;
 
-            [b]{Loc.T("Report directory", "报告目录")}:[/b] {Bb(DoctorSettings.ReportsDirectory)}
-            [b]{Loc.T("Recovery tools directory", "恢复工具目录")}:[/b] {Bb(DoctorSettings.ToolsDirectory)}
-            [b]{Loc.T("Game root", "游戏目录")}:[/b] {Bb(result.GameRoot)}
+    private static void ConfigureCheck(CheckButton button, Action<bool> changed) =>
+        button.Toggled += toggled => changed(toggled);
 
-            [color=#ffd65b]{Loc.T("The bisection helper manages only local mod folders. Steam Workshop subscriptions are not moved.", "二分工具只管理本地模组文件夹，不会移动 Steam 创意工坊订阅。")}[/color]
-            """;
-    }
+    private static string SeverityText(DiagnosticSeverity severity) => severity switch
+    {
+        DiagnosticSeverity.Critical => Loc.T("severity.critical", "CRITICAL"),
+        DiagnosticSeverity.Error => Loc.T("severity.error", "ERROR"),
+        DiagnosticSeverity.Warning => Loc.T("severity.warning", "WARNING"),
+        _ => Loc.T("severity.info", "INFO")
+    };
 
     private static string SeverityTag(DiagnosticSeverity severity) => severity switch
     {
-        DiagnosticSeverity.Critical => "[color=#ff4f6d][b][CRITICAL][/b][/color]",
-        DiagnosticSeverity.Error => "[color=#ff8a4f][b][ERROR][/b][/color]",
-        DiagnosticSeverity.Warning => "[color=#ffd65b][b][WARN][/b][/color]",
-        _ => "[color=#8fc7ff][INFO][/color]"
+        DiagnosticSeverity.Critical => $"[color=#ff4f6d][b][{SeverityText(severity)}][/b][/color]",
+        DiagnosticSeverity.Error => $"[color=#ff8a4f][b][{SeverityText(severity)}][/b][/color]",
+        DiagnosticSeverity.Warning => $"[color=#ffd65b][b][{SeverityText(severity)}][/b][/color]",
+        _ => $"[color=#8fc7ff][{SeverityText(severity)}][/color]"
     };
 
     private static string Bb(string? value) => (value ?? string.Empty)
@@ -433,4 +768,9 @@ public sealed partial class DoctorWindow : Window
         string compact = string.Join(" ", value.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)).Trim();
         return compact.Length <= maximum ? compact : compact[..maximum] + "…";
     }
+}
+
+internal static class FunctionalExtensions
+{
+    internal static void Let<T>(this T value, Action<T> action) => action(value);
 }
