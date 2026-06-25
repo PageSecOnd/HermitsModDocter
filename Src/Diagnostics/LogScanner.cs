@@ -12,18 +12,21 @@ namespace HermitsModDoctor.Diagnostics;
 
 internal static partial class LogScanner
 {
-    private sealed record ProblemPattern(string Code, DiagnosticSeverity Severity, string Description, Regex Pattern);
+    private sealed record ProblemPattern(string Code, DiagnosticSeverity Severity, string DescriptionKey, string FallbackDescription, Regex Pattern)
+    {
+        internal string Description => Loc.T(DescriptionKey, FallbackDescription);
+    }
 
     private static readonly ProblemPattern[] Patterns =
     [
-        new("REFLECTION_TYPE_LOAD", DiagnosticSeverity.Error, "A mod assembly could not load one or more types.", ReflectionTypeLoadRegex()),
-        new("MISSING_ASSEMBLY", DiagnosticSeverity.Error, "A required DLL or assembly dependency could not be loaded.", MissingAssemblyRegex()),
-        new("HARMONY_PATCH_FAILURE", DiagnosticSeverity.Error, "Harmony failed to locate or patch a target method.", HarmonyFailureRegex()),
-        new("MOD_VERSION_MISMATCH", DiagnosticSeverity.Error, "The game or multiplayer session reported a mod version mismatch.", VersionMismatchRegex()),
-        new("FAILED_TO_LOAD_MOD", DiagnosticSeverity.Error, "The loader reported that a mod failed to load.", FailedModRegex()),
-        new("DUPLICATE_MOD_RUNTIME", DiagnosticSeverity.Warning, "The runtime log mentions a duplicate mod or duplicate ID.", DuplicateRegex()),
-        new("NULL_REFERENCE", DiagnosticSeverity.Warning, "A NullReferenceException occurred. The stack trace is needed to identify ownership.", NullReferenceRegex()),
-        new("GENERAL_EXCEPTION", DiagnosticSeverity.Warning, "An exception or fatal error was recorded.", GeneralExceptionRegex())
+        new("REFLECTION_TYPE_LOAD", DiagnosticSeverity.Error, "logpattern.REFLECTION_TYPE_LOAD", "A mod assembly could not load one or more types.", ReflectionTypeLoadRegex()),
+        new("MISSING_ASSEMBLY", DiagnosticSeverity.Error, "logpattern.MISSING_ASSEMBLY", "A required DLL or assembly dependency could not be loaded.", MissingAssemblyRegex()),
+        new("HARMONY_PATCH_FAILURE", DiagnosticSeverity.Error, "logpattern.HARMONY_PATCH_FAILURE", "Harmony failed to locate or patch a target method.", HarmonyFailureRegex()),
+        new("MOD_VERSION_MISMATCH", DiagnosticSeverity.Error, "logpattern.MOD_VERSION_MISMATCH", "The game or multiplayer session reported a mod version mismatch.", VersionMismatchRegex()),
+        new("FAILED_TO_LOAD_MOD", DiagnosticSeverity.Error, "logpattern.FAILED_TO_LOAD_MOD", "The loader reported that a mod failed to load.", FailedModRegex()),
+        new("DUPLICATE_MOD_RUNTIME", DiagnosticSeverity.Warning, "logpattern.DUPLICATE_MOD_RUNTIME", "The runtime log mentions a duplicate mod or duplicate ID.", DuplicateRegex()),
+        new("NULL_REFERENCE", DiagnosticSeverity.Warning, "logpattern.NULL_REFERENCE", "A NullReferenceException occurred. The stack trace is needed to identify ownership.", NullReferenceRegex()),
+        new("GENERAL_EXCEPTION", DiagnosticSeverity.Warning, "logpattern.GENERAL_EXCEPTION", "An exception or fatal error was recorded.", GeneralExceptionRegex())
     ];
 
     internal static LogAnalysis Scan(
@@ -210,16 +213,16 @@ internal static partial class LogScanner
 
     private static IEnumerable<(string Token, int Weight, string Reason)> BuildTokens(ModDescriptor mod)
     {
-        yield return (mod.Id, 8, "mod ID appears in the error block");
+        yield return (mod.Id, 8, Loc.T("logreason.mod_id", "mod ID appears in the error block"));
         if (!string.IsNullOrWhiteSpace(mod.Name) && !mod.Name.Equals(mod.Id, StringComparison.OrdinalIgnoreCase))
-            yield return (mod.Name, 4, "display name appears in the error block");
+            yield return (mod.Name, 4, Loc.T("logreason.display_name", "display name appears in the error block"));
         foreach (string assembly in mod.AssemblyNames)
-            yield return (assembly, 7, $"assembly name '{assembly}' appears in the stack or loader error");
+            yield return (assembly, 7, Loc.F("logreason.assembly", "assembly name '{0}' appears in the stack or loader error", assembly));
         if (!string.IsNullOrWhiteSpace(mod.DirectoryPath))
         {
             string folder = Path.GetFileName(mod.DirectoryPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             if (!string.IsNullOrWhiteSpace(folder))
-                yield return (folder, 3, $"mod folder '{folder}' appears in the error block");
+                yield return (folder, 3, Loc.F("logreason.folder", "mod folder '{0}' appears in the error block", folder));
         }
     }
 
@@ -228,7 +231,7 @@ internal static partial class LogScanner
         if (File.Exists(SessionMarker.PreviousUncleanPath))
         {
             string evidence = SafeRead(SessionMarker.PreviousUncleanPath);
-            analysis.RecognizedProblems.Add("PREVIOUS_UNCLEAN_SESSION: a prior Mod Doctor session marker was not removed during shutdown.");
+            analysis.RecognizedProblems.Add(Loc.T("logpattern.PREVIOUS_UNCLEAN_SESSION", "PREVIOUS_UNCLEAN_SESSION: a prior Mod Doctor session marker was not removed during shutdown."));
             issues.Add(DiagnosticIssue.Create(
                 "PREVIOUS_UNCLEAN_SESSION",
                 DiagnosticSeverity.Warning,
@@ -241,7 +244,7 @@ internal static partial class LogScanner
         if (File.Exists(SessionMarker.LastUnhandledPath))
         {
             string evidence = SafeRead(SessionMarker.LastUnhandledPath);
-            analysis.RecognizedProblems.Add("UNHANDLED_EXCEPTION_MARKER: Mod Doctor captured an unhandled .NET exception.");
+            analysis.RecognizedProblems.Add(Loc.T("logpattern.UNHANDLED_EXCEPTION_MARKER", "UNHANDLED_EXCEPTION_MARKER: Mod Doctor captured an unhandled .NET exception."));
             issues.Add(DiagnosticIssue.Create(
                 "UNHANDLED_EXCEPTION_CAPTURED",
                 DiagnosticSeverity.Error,

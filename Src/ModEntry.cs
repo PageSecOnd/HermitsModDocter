@@ -19,6 +19,7 @@ public static class ModEntry
     public static void Initialize()
     {
         DoctorSettings.Load();
+        Loc.SetLanguage(DoctorSettings.Current.Language);
         CrashCapture.Install();
         OS.AddLogger(LiveLogListener);
         DoctorRoot.DeferredAttach();

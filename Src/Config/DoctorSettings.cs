@@ -5,6 +5,7 @@ namespace HermitsModDoctor.Config;
 
 internal sealed class DoctorSettingsData
 {
+    public string Language { get; set; } = "auto";
     public bool AutoScanOnStartup { get; set; } = true;
     public bool AutoOpenOnErrors { get; set; } = false;
     public bool IncludeWorkshop { get; set; } = true;
@@ -77,6 +78,7 @@ internal static class DoctorSettings
 
     private static DoctorSettingsData Normalize(DoctorSettingsData data)
     {
+        data.Language = data.Language is "en" or "zh-CN" ? data.Language : "auto";
         data.LogTailKilobytes = Math.Clamp(data.LogTailKilobytes, 128, 16384);
         data.ExtraModRoots ??= [];
         data.ExtraModRoots = data.ExtraModRoots
