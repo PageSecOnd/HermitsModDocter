@@ -1,0 +1,11 @@
+{
+  "id": "HermitsModDoctor",
+  "name": "Hermit's Mod Doctor",
+  "author": "The Hermit™",
+  "description": "Diagnoses Slay the Spire 2 mod manifests, dependencies, duplicate IDs, Harmony patch collisions, recent log errors, and likely crash suspects. Includes report export, no-mod safe mode, and a local-mod bisection helper.\n\n诊断模组清单、依赖、重复 ID、Harmony 补丁冲突、近期日志错误与可能的崩溃来源，并提供报告导出、安全模式和本地模组二分排查工具。",
+  "version": "v0.1.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": false
+}
