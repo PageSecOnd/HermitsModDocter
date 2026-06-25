@@ -12,6 +12,8 @@ internal sealed class HarmonyPatchEntry
 internal sealed class HarmonyFinding
 {
     public required string TargetMethod { get; init; }
+    public string FriendlyTarget { get; init; } = string.Empty;
+    public string RiskKind { get; init; } = "shared_low";
     public required DiagnosticSeverity Severity { get; init; }
     public required string Summary { get; init; }
     public List<string> Owners { get; init; } = [];
