@@ -66,7 +66,7 @@ internal static class ModConfigBridge
             Dictionary<string, string> names = new()
             {
                 ["en"] = "Hermit's Mod Doctor",
-                ["zhs"] = "隐士模组医生"
+                ["zhs"] = "Hermit's Mod Doctor"
             };
 
             MethodInfo register = _apiType!.GetMethods(BindingFlags.Public | BindingFlags.Static)

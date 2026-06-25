@@ -1,4 +1,4 @@
-<Project Sdk="Godot.NET.Sdk/4.5.1">
+﻿<Project Sdk="Godot.NET.Sdk/4.5.1">
   <Import Project=".\local.props" Condition="Exists('.\local.props')" />
 
   <PropertyGroup>
@@ -7,11 +7,12 @@
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
-    <Version>0.1.0</Version>
-    <AssemblyVersion>0.1.0.0</AssemblyVersion>
-    <FileVersion>0.1.0.0</FileVersion>
+    <Version>0.2.0</Version>
+    <AssemblyVersion>0.2.0.0</AssemblyVersion>
+    <FileVersion>0.2.0.0</FileVersion>
     <PlatformTarget>AnyCPU</PlatformTarget>
     <GodotDisabledSourceGenerators>GodotPluginsInitializer</GodotDisabledSourceGenerators>
+    <NuGetAudit>false</NuGetAudit>
 
     <Sts2Dir Condition="'$(Sts2Dir)' == ''">E:\SteamLibrary\steamapps\common\Slay the Spire 2</Sts2Dir>
     <Sts2DataDir Condition="'$(Sts2DataDir)' == ''">$(Sts2Dir)\data_sts2_windows_x86_64</Sts2DataDir>
@@ -35,6 +36,7 @@
     <None Include="LICENSE.txt" />
     <None Include="local.props.template" />
     <EmbeddedResource Include="Tools\ModDoctor.Bisect.ps1" />
+    <EmbeddedResource Include="Localization\*.json" />
   </ItemGroup>
 
   <Target Name="CopyToModsFolderOnBuild" AfterTargets="AfterBuild">

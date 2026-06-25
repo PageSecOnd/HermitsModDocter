@@ -1,24 +1,16 @@
-# Validation status — v0.1.0
+# Hermit's Mod Doctor v0.2.0 validation
 
-Validated on 2026-06-25 against the user-supplied game assemblies:
+Validation date: 2026-06-25
 
-- `sts2.dll`
-  - Assembly version: `0.1.0.0`
-  - References `GodotSharp 4.5.1.0`
-  - References `0Harmony 2.4.2.0`
-- `0Harmony.dll`
-  - Assembly version: `2.4.2.0`
+## Build inputs
 
-## Real build
+- User-supplied `sts2.dll`
+- User-supplied `0Harmony.dll`
+- .NET SDK 9.0.315
+- Godot.NET.Sdk 4.5.1
+- Target framework: `net9.0`
 
-The exact project was compiled with:
-
-- .NET SDK `9.0.315`
-- MSBuild `17.14.43`
-- Godot.NET.Sdk `4.5.1`
-- Configuration: `Release`
-
-Result:
+## Release build
 
 ```text
 Build succeeded.
@@ -26,54 +18,39 @@ Build succeeded.
 0 Error(s)
 ```
 
-The post-build copy target produced the expected two-file mod directory, and the copied DLL was byte-identical to the compiler output.
+The project was built against the supplied game and Harmony assemblies rather than placeholder API definitions.
 
-Final DLL SHA-256:
+## Automated smoke tests
 
-```text
-69a84e302cfa40bf298e37cf019213023be650f5f85053a95cc000bf1122ddfe
-```
+Passed:
 
-## Assembly checks
+- Embedded English localization resource is present and loadable.
+- Embedded Simplified Chinese localization resource is present and loadable.
+- English and Chinese catalogs contain matching key sets.
+- Manual language switching returns localized diagnostic titles.
+- A disabled installed mod with a missing required dependency is classified as `Error`.
+- A loaded mod with a missing required dependency is classified as `Critical`.
+- Plain-text reports contain localized cause and impact sections.
+- Markdown reports contain localized structured explanations and collapsible technical evidence.
+- Harmony target names are humanized and omit raw parameter lists in the default presentation.
+- Raw Harmony method/patch names remain available as technical data.
+- The generated no-mod launcher supports `WaitForPid` for direct restart from the in-game button.
+- The embedded bisection helper supports `WaitForPid` before moving mod folders.
+- PowerShell parsed both generated scripts successfully with `[scriptblock]::Create(...)`.
+- ZIP structure, manifest JSON, localization JSON, and project XML validation passed.
 
-- Output assembly version is `0.1.0.0`, matching manifest `v0.1.0`.
-- `ModEntry` contains `MegaCrit.Sts2.Core.Modding.ModInitializerAttribute("Initialize")`.
-- `ModDoctorCommand` derives from the current `AbstractConsoleCmd` in the supplied `sts2.dll`.
-- `DoctorRoot` derives from `Godot.Node`.
-- The output references the supplied STS2/Harmony API versions and `GodotSharp 4.5.1.0`.
-- `HermitsModDoctor.Tools.ModDoctor.Bisect.ps1` is embedded in the DLL.
+## Manual in-game verification still required
 
-## Executed smoke tests
+The container cannot launch the full Steam/Godot game process. The following require an actual game session:
 
-All passed:
+1. F8 opens and closes the window.
+2. Harmony table selection populates the explanation panel.
+3. Low-risk Harmony rows are hidden until the toggle is enabled.
+4. Language changes redraw all tabs and queue a fresh scan.
+5. Confirmation dialogs appear before no-mod restart and bisection.
+6. Direct Windows restart launches the helper, closes the current game, and relaunches with `--nomods`.
+7. Direct bisection launches PowerShell, waits for the current game process, and begins the first test.
 
-- Semantic-version parsing and normalization.
-- Manifest discovery and validation on disposable test directories.
-- Detection of malformed JSON.
-- Detection of duplicate Mod IDs.
-- Detection of declared-but-missing DLLs.
-- Detection of missing dependencies.
-- Detection of minimum-game-version mismatches.
-- Recognition of `ReflectionTypeLoadException` and missing-assembly log signatures.
-- Probabilistic attribution of a synthetic error block to the matching Mod ID/assembly.
-- Plain-text diagnostic report generation.
-- Embedded bisection script extraction and game-path replacement.
-- Harmony scan with no patches.
-- Harmony scan with two independently owned boolean prefixes on one target; correctly reported `HARMONY_HIGH_RISK_COLLISION`.
-- PowerShell parser validation of `ModDoctor.Bisect.ps1` using PowerShell 7.6.2.
-- Manifest JSON parsing.
-- Source and install ZIP integrity.
+## Release DLL
 
-## Fixes found by real compilation
-
-- Changed unsupported `LangVersion` value `14` to `latest`.
-- Disambiguated `Godot.Logger` from the game's logging `Logger`.
-- Disambiguated `Godot.Environment` / `System.Environment`.
-- Disambiguated `Godot.FileAccess` / `System.IO.FileAccess`.
-- Disambiguated the game's `ModDependency` from Mod Doctor's diagnostic model.
-- Adapted `CheckButton.Toggled` to the actual Godot delegate type.
-- Synchronized assembly/file version with manifest version.
-
-## Remaining boundary
-
-The code has been compiled and its non-visual core executed against the supplied assemblies. A complete in-game validation still requires launching the actual Godot game process to exercise rendering, input, Steam Workshop paths, and real startup order. No claim is made that the game itself was launched in this container.
+The final SHA-256 is recorded after packaging in the delivery response.
