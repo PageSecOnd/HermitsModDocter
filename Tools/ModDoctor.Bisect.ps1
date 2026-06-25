@@ -1,10 +1,14 @@
 param(
     [ValidateSet('start', 'good', 'bad', 'status', 'restore', 'launch')]
     [string]$Action = 'status',
-    [string]$GameDir = '__DEFAULT_GAME_DIR__'
+    [string]$GameDir = '__DEFAULT_GAME_DIR__',
+    [int]$WaitForPid = 0
 )
 
 $ErrorActionPreference = 'Stop'
+if ($WaitForPid -gt 0) {
+    Wait-Process -Id $WaitForPid -ErrorAction SilentlyContinue
+}
 $ModsDir = Join-Path $GameDir 'mods'
 $DisabledDir = Join-Path $GameDir 'mods.__moddoctor_disabled'
 $StatePath = Join-Path $PSScriptRoot 'bisect-state.json'

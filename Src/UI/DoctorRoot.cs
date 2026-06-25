@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Godot;
 using HermitsModDoctor.Config;
 using HermitsModDoctor.Core;
@@ -16,6 +17,7 @@ public sealed partial class DoctorRoot : Node
     private bool _scanQueued;
     private bool _scanning;
     private bool _autoOpenedForCurrentResult;
+    private string _appliedLanguage = Loc.AutoLanguage;
 
     internal ScanResult? LatestResult { get; private set; }
 
@@ -42,6 +44,7 @@ public sealed partial class DoctorRoot : Node
         ProcessMode = ProcessModeEnum.Always;
         SetProcessUnhandledInput(true);
         SessionMarker.Start();
+        _appliedLanguage = DoctorSettings.Current.Language;
         BuildUi();
         DoctorSettings.Changed += OnSettingsChanged;
 
@@ -125,6 +128,7 @@ public sealed partial class DoctorRoot : Node
                 ModEntry.Logger.Warn($"Could not delete marker {path}: {e.Message}");
             }
         }
+        _window?.ShowActionResult(Loc.T("action.markers_cleared", "Old crash markers cleared."));
         RequestScan();
     }
 
@@ -149,6 +153,7 @@ public sealed partial class DoctorRoot : Node
         catch (Exception e)
         {
             ModEntry.Logger.Error($"Unexpected Mod Doctor UI scan failure: {e}");
+            _window?.ShowActionResult(e.Message, failed: true);
         }
         finally
         {
@@ -165,6 +170,9 @@ public sealed partial class DoctorRoot : Node
         _window.CopyRequested += CopyFromUi;
         _window.OpenReportsRequested += () => OpenDirectory(DoctorSettings.ReportsDirectory);
         _window.GenerateToolsRequested += GenerateToolsFromUi;
+        _window.OpenToolsRequested += () => OpenDirectory(DoctorSettings.ToolsDirectory);
+        _window.RestartNoModsRequested += RestartNoModsFromUi;
+        _window.StartBisectRequested += StartBisectFromUi;
         _window.ClearMarkersRequested += ClearOldMarkers;
         AddChild(_window);
 
@@ -198,34 +206,135 @@ public sealed partial class DoctorRoot : Node
         }
 
         _notificationButton.Text = serious > 0
-            ? Loc.T($"🩺 Mod Doctor: {serious} errors (F8)", $"🩺 Mod Doctor：{serious} 个错误（F8）")
-            : Loc.T($"🩺 Mod Doctor: {result.WarningCount} warnings (F8)", $"🩺 Mod Doctor：{result.WarningCount} 个警告（F8）");
+            ? $"🩺 {Loc.T("app.title", "Mod Doctor")}: {serious} {Loc.T("severity.error", "errors")} (F8)"
+            : $"🩺 {Loc.T("app.title", "Mod Doctor")}: {result.WarningCount} {Loc.T("severity.warning", "warnings")} (F8)";
         _notificationButton.Show();
     }
 
     private void ExportFromUi()
     {
-        ExportedReport? report = ExportLatest();
-        if (report == null)
+        try
         {
-            _window?.SetScanning(false);
-            return;
+            ExportedReport? report = ExportLatest();
+            if (report == null)
+            {
+                _window?.ShowActionResult(Loc.T("action.no_result", "Run a scan first."), failed: true);
+                return;
+            }
+            DisplayServer.ClipboardSet(report.MarkdownPath);
+            OpenDirectory(report.Directory);
+            _window?.ShowActionResult(Loc.T("action.report_exported", "Report exported."));
         }
-        DisplayServer.ClipboardSet(report.MarkdownPath);
-        OpenDirectory(report.Directory);
+        catch (Exception e)
+        {
+            _window?.ShowActionResult(e.Message, failed: true);
+        }
     }
 
     private void CopyFromUi()
     {
-        if (_window != null)
+        try
+        {
+            if (_window == null)
+                return;
             DisplayServer.ClipboardSet(_window.GetCopyText());
+            _window.ShowActionResult(Loc.T("action.summary_copied", "Summary copied."));
+        }
+        catch (Exception e)
+        {
+            _window?.ShowActionResult(e.Message, failed: true);
+        }
     }
 
     private void GenerateToolsFromUi()
     {
-        GeneratedTools? tools = GenerateTools();
-        if (tools != null)
+        try
+        {
+            GeneratedTools? tools = GenerateTools();
+            if (tools == null)
+            {
+                _window?.ShowActionResult(Loc.T("action.no_result", "Run a scan first."), failed: true);
+                return;
+            }
             OpenDirectory(tools.Directory);
+            _window?.ShowActionResult(Loc.T("action.tools_generated", "Recovery files generated."));
+        }
+        catch (Exception e)
+        {
+            _window?.ShowActionResult(e.Message, failed: true);
+        }
+    }
+
+    private void RestartNoModsFromUi()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            _window?.ShowActionResult(Loc.T("action.unsupported_platform", "This action is supported only on Windows."), failed: true);
+            return;
+        }
+
+        try
+        {
+            GeneratedTools? tools = GenerateTools();
+            if (tools == null)
+            {
+                _window?.ShowActionResult(Loc.T("action.no_result", "Run a scan first."), failed: true);
+                return;
+            }
+            StartPowerShell(tools.NoModsScript, "-WaitForPid", System.Environment.ProcessId.ToString());
+            _window?.ShowActionResult(Loc.T("action.nomods_started", "Safe-mode restart helper started."));
+            GetTree().Quit();
+        }
+        catch (Exception e)
+        {
+            _window?.ShowActionResult(e.Message, failed: true);
+        }
+    }
+
+    private void StartBisectFromUi()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            _window?.ShowActionResult(Loc.T("action.unsupported_platform", "This action is supported only on Windows."), failed: true);
+            return;
+        }
+
+        try
+        {
+            GeneratedTools? tools = GenerateTools();
+            if (tools == null)
+            {
+                _window?.ShowActionResult(Loc.T("action.no_result", "Run a scan first."), failed: true);
+                return;
+            }
+            StartPowerShell(tools.BisectScript, "-Action", "start", "-WaitForPid", System.Environment.ProcessId.ToString());
+            _window?.ShowActionResult(Loc.T("action.bisect_started", "Bisection assistant started."));
+            GetTree().Quit();
+        }
+        catch (Exception e)
+        {
+            _window?.ShowActionResult(e.Message, failed: true);
+        }
+    }
+
+    private static void StartPowerShell(string scriptPath, params string[] scriptArguments)
+    {
+        ProcessStartInfo startInfo = new()
+        {
+            FileName = "powershell.exe",
+            UseShellExecute = true,
+            WorkingDirectory = Path.GetDirectoryName(scriptPath) ?? string.Empty
+        };
+        startInfo.ArgumentList.Add("-NoProfile");
+        startInfo.ArgumentList.Add("-ExecutionPolicy");
+        startInfo.ArgumentList.Add("Bypass");
+        startInfo.ArgumentList.Add("-File");
+        startInfo.ArgumentList.Add(scriptPath);
+        foreach (string argument in scriptArguments)
+            startInfo.ArgumentList.Add(argument);
+        Process? process = Process.Start(startInfo);
+        if (process == null)
+            throw new InvalidOperationException("PowerShell process could not be started.");
     }
 
     private static void OpenDirectory(string directory)
@@ -245,6 +354,15 @@ public sealed partial class DoctorRoot : Node
 
     private void OnSettingsChanged()
     {
+        string requestedLanguage = DoctorSettings.Current.Language;
+        bool languageChanged = !_appliedLanguage.Equals(requestedLanguage, StringComparison.OrdinalIgnoreCase);
+        if (languageChanged)
+        {
+            _appliedLanguage = requestedLanguage;
+            Loc.SetLanguage(requestedLanguage);
+            _window?.ApplyLocalization();
+            RequestScan();
+        }
         _window?.RefreshSettings();
     }
 }
